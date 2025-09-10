@@ -1,62 +1,87 @@
-import { Suspense } from 'react';
-import { DestinationGuide } from '@/components/destination-guide';
-import { HotelResultCard } from '@/components/hotel-result-card';
-import { Skeleton } from '@/components/ui/skeleton';
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { Bed } from 'lucide-react';
-import type { LiteAPIHotel } from '@/lib/types';
+// src/app/hotels/page.tsx
+import { Suspense } from "react";
+import { DestinationGuide } from "@/components/destination-guide";
+import { HotelResultCard } from "@/components/hotel-result-card";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Bed } from "lucide-react";
+import type { LiteAPIHotel } from "@/lib/types";
+import { limiter, safePrompt } from "@/lib/rateLimiter";
 
-export const dynamic = 'force-dynamic';
+export const dynamic = "force-dynamic";
 
-async function getHotels(destination: string, checkIn: string, checkOut: string, adults: string, rooms: string): Promise<{ data: LiteAPIHotel[] | null; error: string | null }> {
-  if (!destination || !checkIn || !checkOut || !adults) {
-    return { data: null, error: 'Please provide all search parameters.' };
-  }
+// ✅ Fetch hotels directly from Makcorps API
+async function getHotels(params: {
+  destination: string;
+  checkInDate: string;
+  checkOutDate: string;
+  guests: string;
+  rooms: string;
+}) {
+  const { destination, checkInDate, checkOutDate, guests, rooms } = params;
 
-  // Use absolute URL instead of relative
-  const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || "http://localhost:3000";
-  const url = `${baseUrl}/api/hotels`;
+  const url = `https://api.makcorps.com/free/hotels?destination=${destination}&checkIn=${checkInDate}&checkOut=${checkOutDate}&guests=${guests}&rooms=${rooms}`;
 
-  try {
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        city: destination,
-        checkin: checkIn,
-        checkout: checkOut,
-        adults: parseInt(adults),
-        rooms: parseInt(rooms),
-      }),
-      cache: 'no-store',
-    });
+  return limiter.enqueue(async () => {
+    try {
+      return await safePrompt(async () => {
+        const response = await fetch(url, {
+          method: "GET",
+          headers: {
+            Authorization: `Token ${process.env.MAKCORPS_API_KEY}`, // ✅ use API key
+            "Content-Type": "application/json",
+          },
+          cache: "no-store",
+        });
 
-    const data = await response.json();
+        if (!response.ok) {
+          throw new Error(`Hotels API returned ${response.status}`);
+        }
 
-    if (!response.ok) {
-      console.error(`API Error: ${response.status} ${response.statusText}`, data);
-      return { data: null, error: data.message || 'Could not fetch hotel data.' };
+        const result = await response.json();
+
+        // Makcorps sometimes returns data in `hotels` field
+        return result.hotels || [];
+      }, {});
+    } catch (err) {
+      console.error("❌ Error fetching hotels:", err);
+      return [];
     }
-
-    return { data: data.data || [], error: null };
-  } catch (error) {
-    console.error("Failed to fetch hotels:", error);
-    return { data: null, error: 'An unexpected error occurred while fetching hotels.' };
-  }
+  });
 }
 
-async function HotelsContent({ destination, checkIn, checkOut, adults, rooms }: { destination: string, checkIn: string, checkOut: string, adults: string, rooms: string }) {
-  const { data: hotels, error } = await getHotels(destination, checkIn, checkOut, adults, rooms);
+// ✅ Hotels content
+async function HotelsContent({
+  destination,
+  checkIn,
+  checkOut,
+  adults,
+  rooms,
+}: {
+  destination: string;
+  checkIn: string;
+  checkOut: string;
+  adults: string;
+  rooms: string;
+}) {
+  const hotels = await getHotels({
+    destination,
+    checkInDate: checkIn,
+    checkOutDate: checkOut,
+    guests: adults,
+    rooms,
+  });
 
-  if (error) {
+  if (!hotels || hotels.length === 0) {
     return (
       <div className="md:col-span-2 lg:col-span-3">
-        <Alert variant="destructive">
+        <Alert>
           <Bed className="h-4 w-4" />
-          <AlertTitle>Could Not Fetch Hotels</AlertTitle>
-          <AlertDescription>{error}</AlertDescription>
+          <AlertTitle>No Hotels Found</AlertTitle>
+          <AlertDescription>
+            We couldn't find any hotels in {destination} for the selected dates.
+            Please try a different location or adjust your dates.
+          </AlertDescription>
         </Alert>
       </div>
     );
@@ -64,34 +89,35 @@ async function HotelsContent({ destination, checkIn, checkOut, adults, rooms }: 
 
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-      {hotels && hotels.length > 0 ? (
-        hotels.map((hotel) => (
-          <HotelResultCard key={hotel.hotelId} hotel={hotel} />
-        ))
-      ) : (
-        <div className="md:col-span-2 lg:col-span-3">
-          <Alert>
-            <Bed className="h-4 w-4" />
-            <AlertTitle>No Hotels Found</AlertTitle>
-            <AlertDescription>
-              We couldn't find any hotels in {destination} for the selected dates. Please try a different location or adjust your dates.
-            </AlertDescription>
-          </Alert>
-        </div>
-      )}
+      {hotels.map((hotel: any, index: number) => (
+        <HotelResultCard
+          key={hotel.id || hotel.hotelId || index}
+          hotel={{
+            hotelId: hotel.id || hotel.hotelId || String(index),
+            name: hotel.name,
+            price: hotel.price || hotel.min_price || "N/A",
+            currency: hotel.currency || "USD",
+            ...hotel,
+          }}
+        />
+      ))}
     </div>
   );
 }
 
-// ✅ Make this async and await searchParams
-export default async function HotelsPage({ searchParams }: { searchParams: Promise<{ [key: string]: string | string[] | undefined }> }) {
+// ✅ HotelsPage with awaited searchParams
+export default async function HotelsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
+}) {
   const params = await searchParams;
 
-  const destination = (params.destination as string) || 'your destination';
+  const destination = (params.destination as string) || "your destination";
   const checkInDate = params.checkInDate as string;
   const checkOutDate = params.checkOutDate as string;
-  const guests = (params.guests as string) || '2';
-  const rooms = (params.rooms as string) || '1';
+  const guests = (params.guests as string) || "2";
+  const rooms = (params.rooms as string) || "1";
 
   if (!checkInDate || !checkOutDate || !destination) {
     return (
@@ -100,7 +126,8 @@ export default async function HotelsPage({ searchParams }: { searchParams: Promi
           <Bed className="h-4 w-4" />
           <AlertTitle>Missing Information</AlertTitle>
           <AlertDescription>
-            Destination, check-in, and check-out dates are required. Please go back and complete the search form.
+            Destination, check-in, and check-out dates are required. Please go
+            back and complete the search form.
           </AlertDescription>
         </Alert>
       </div>
@@ -121,13 +148,20 @@ export default async function HotelsPage({ searchParams }: { searchParams: Promi
           </Suspense>
         </div>
         <Suspense fallback={<HotelsSkeleton />}>
-          <HotelsContent destination={destination} checkIn={checkInDate} checkOut={checkOutDate} adults={guests} rooms={rooms} />
+          <HotelsContent
+            destination={destination}
+            checkIn={checkInDate}
+            checkOut={checkOutDate}
+            adults={guests}
+            rooms={rooms}
+          />
         </Suspense>
       </div>
     </div>
   );
 }
 
+// ✅ Skeletons
 function DestinationGuideSkeleton() {
   return (
     <div className="space-y-2 p-4 border rounded-lg bg-card">

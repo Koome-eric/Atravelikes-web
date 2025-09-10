@@ -14,44 +14,32 @@ import { Alert, AlertTitle, AlertDescription } from '@/components/ui/alert';
 import type { LiteAPIHotel } from '@/lib/types';
 import { Badge } from '@/components/ui/badge';
 
-async function getHotelDetails({ id, checkIn, checkOut, guests, rooms }: { id: string, checkIn: string, checkOut: string, guests: string, rooms: string }): Promise<{ data: LiteAPIHotel | null; error: string | null }> {
-    const baseUrl = '/api/hotels';
-    try {
-        const response = await fetch(baseUrl, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            hotelIds: [id],
-            checkin: checkIn,
-            checkout: checkOut,
-            adults: parseInt(guests),
-            rooms: parseInt(rooms),
-          }),
-          cache: 'no-store' 
-        });
+async function getHotelDetails({ id, checkIn, checkOut, guests, rooms }: { id: string, checkIn: string, checkOut: string, guests: string, rooms: string }) {
+  const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || "http://localhost:3000";
+  try {
+    const response = await fetch(`${baseUrl}/api/hotels`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        hotelIds: [id], // ✅ fixed
+        checkin: checkIn,
+        checkout: checkOut,
+        adults: parseInt(guests),
+        rooms: parseInt(rooms),
+      }),
+      cache: 'no-store',
+    });
 
-        const result = await response.json();
-        
-        if (!response.ok) {
-            console.error(`API Error: ${response.status} ${response.statusText}`, result);
-            return { data: null, error: result.message || 'Could not fetch hotel data.' };
-        }
-        
-        // The API returns an array, even for a single hotel ID
-        const hotelData = result.data && result.data.length > 0 ? result.data[0] : null;
-        
-        if (!hotelData) {
-            return { data: null, error: 'Hotel details not found for the given ID.' };
-        }
+    const result = await response.json();
+    if (!response.ok) return { data: null, error: result.message || 'Could not fetch hotel data.' };
 
-        return { data: hotelData, error: null };
-    } catch (error) {
-        console.error("Failed to fetch hotel details:", error);
-        return { data: null, error: 'An unexpected error occurred while fetching hotel details.' };
-    }
+    const hotelData = result.data && result.data.length > 0 ? result.data[0] : null;
+    return hotelData ? { data: hotelData, error: null } : { data: null, error: 'Hotel not found.' };
+  } catch (error) {
+    return { data: null, error: 'An unexpected error occurred while fetching hotel details.' };
+  }
 }
+
 
 
 function HotelDetailsSkeleton() {

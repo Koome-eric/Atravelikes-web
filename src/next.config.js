@@ -30,6 +30,16 @@ const nextConfig = {
       asyncWebAssembly: true,
     };
 
+    // 👇 Prevent warnings from packages using Node APIs like fs/path/etc
+    config.resolve.fallback = {
+      ...config.resolve.fallback,
+      fs: false,
+      path: false,
+      os: false,
+      net: false,
+      tls: false,
+    };
+
     return config;
   },
 
